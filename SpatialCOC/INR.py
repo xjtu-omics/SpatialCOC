@@ -1,3 +1,18 @@
+#!/usr/bin/env python
+"""
+File: INR.py
+Description:
+    Establishing INR for spatial multi-omics data.
+
+Copyright (C) 2026 XJTU-Yelab
+License: GNU GPLv3
+Version: 2.0.0
+Created on: 2026-03-25
+Last modified: 2026-12-28
+Author(s):
+    - Mingxuan Li (3123154029@stu.xjtu.edu.cn)
+"""
+import gc
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -5,6 +20,7 @@ import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.sparse import issparse, lil_matrix
 from scipy.stats import zscore
+from tqdm.auto import tqdm
 
 class SineLayer(nn.Module):
     """
@@ -94,52 +110,81 @@ def _as_float_tensor(value, device):
 
 
 class SCM(nn.Module):
-    def __init__(self, X, spatial_coord, device, learning_rate=1e-4, reg_par=1e-4, epoch_num=100, bandwidth=0.002, print_train_log_info=True):
+    def __init__(self, X, spatial_coord, device=None, learning_rate=1e-4, reg_par=0, epoch_num=500, bandwidth=0.002, print_train_log_info=True):
         super().__init__()
-        self.device = torch.device(device)
-        self.X = _as_float_tensor(X, self.device)
+        self.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu") if device is None else torch.device(device)
+        X = _as_float_tensor(X, self.device)
         self.coords = _as_float_tensor(spatial_coord, self.device)
         self.learning_rate_ = learning_rate
         self.reg_par_ = reg_par
         self.epoch_num = epoch_num
         self.bandwidth = bandwidth
         self.print_train_log_info = print_train_log_info
-        out_dim = self.X.shape[1]
-        self.INR = INR(out_dim=out_dim).to(self.device)
-        
-        params = list(self.INR.parameters())
-        self.optimizer_ = torch.optim.Adamax(params, lr=self.learning_rate_, weight_decay=reg_par)
-        
+        self.INR = INR(out_dim=X.shape[1]).to(self.device)
+
         K = spatial_build_kernel(self.coords.cpu().numpy(), kerneltype="gaussian", bandwidth_set_by_user=self.bandwidth)
-        K_centered = K - np.mean(K, axis=0) - np.mean(K, axis=1) + np.mean(K)
-        self.K = torch.as_tensor(K_centered, dtype=torch.float32, device=self.device)
-        self.KX = self.K @ self.X
+        K = K - np.mean(K, axis=0) - np.mean(K, axis=1) + np.mean(K)
+        K = torch.as_tensor(K, dtype=torch.float32, device=self.device)
+        self.KX = K @ X
+
+    @classmethod
+    def reconstruct(cls, X, spatial_coord, **kwargs):
+        """
+        Reconstruct spatially continuous features.
+
+        Parameters
+        ----------
+        X : array-like
+            Input feature matrix.
+        spatial_coord : array-like
+            Spatial coordinates of the observations.
+        **kwargs
+            Additional parameters for the SCM model.
+
+        Returns
+        -------
+        np.ndarray
+            Reconstructed feature matrix.
+        """
+        model = cls(X=X, spatial_coord=spatial_coord, **kwargs)
+        device = model.device
+
+        try:
+            return model.fit()
+        finally:
+            del model
+            if device.type == "cuda":
+                gc.collect()
+                with torch.cuda.device(device):
+                    torch.cuda.empty_cache()
 
     def fit(self):
-        self.optimizer_ = torch.optim.Adamax(self.INR.parameters(), lr=self.learning_rate_, weight_decay=self.reg_par_)
-        coord = self.coords
-        train_losses = []
-        epoch = 0
-        scheduler = optim.lr_scheduler.CosineAnnealingWarmRestarts(self.optimizer_, T_0=50, T_mult=2)
-        best_loss = float("inf")
-        best_SCM_recon = None
-        while epoch < self.epoch_num:
-            
-            SCM_recon = self.INR(coord)
-            self.optimizer_.zero_grad()
-            loss = torch.norm((SCM_recon - self.KX), p=2)
-            loss = torch.sum(loss)
-            train_losses.append(loss.item())
-            loss.backward()
-            self.optimizer_.step()
+        optimizer = optim.Adamax(self.INR.parameters(),lr=self.learning_rate_,weight_decay=self.reg_par_)
 
+        scheduler = optim.lr_scheduler.CosineAnnealingWarmRestarts(optimizer, T_0=50, T_mult=2)
+
+        best_loss, best_recon = float("inf"), None
+
+        pbar = tqdm(range(self.epoch_num),desc="Training SCM",disable=not self.print_train_log_info)
+
+        for _ in pbar:
+            optimizer.zero_grad(set_to_none=True)
+
+            recon = self.INR(self.coords)
+            loss = torch.norm(recon - self.KX, p=2)
+
+            loss.backward()
+            optimizer.step()
             scheduler.step()
-            if loss.item() < best_loss:
-                best_loss = loss.item()
-                best_SCM_recon = SCM_recon.detach().clone()
-            if self.print_train_log_info:
-                info_string = "Epoch {:d}/{:d}, training_loss: {:.4f}, best_loss:{:4f}, learning_rate: {:.9f}"
-                print('', info_string.format(epoch + 1, self.epoch_num, loss.item(), best_loss, self.optimizer_.param_groups[0]['lr']), end='\r')
-            epoch += 1
-        
-        return best_SCM_recon.cpu().numpy()
+
+            # Record the best reconstruction
+            loss_value = loss.item()
+            if loss_value < best_loss:
+                best_loss = loss_value
+                best_recon = recon.detach()
+
+            del loss, recon
+
+            pbar.set_postfix(loss=f"{loss_value:.4f}",best_loss=f"{best_loss:.4f}",refresh=False)
+
+        return best_recon.cpu().numpy()

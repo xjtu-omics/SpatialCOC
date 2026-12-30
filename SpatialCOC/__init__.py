@@ -1,13 +1,22 @@
 #!/usr/bin/env python
 """
-# Author: Mingxuan Li
-# File Name: __init__.py
-# Description: SpatialCOC package for spatial multi-omics data integration and analysis
+File: __init__.py
+Description:
+    SpatialCOC package for spatial multi-omics
+    integration and spatial domain identification.
+
+Copyright (C) 2026 XJTU-Yelab
+License: GNU GPLv3
+Version: 2.0.0
+Created on: 2026-03-25
+Last modified: 2026-12-28
+Author(s):
+    - Mingxuan Li (3123154029@stu.xjtu.edu.cn)
 """
 
 __author__ = "Mingxuan Li"
 __email__ = "3123154029@stu.xjtu.edu.cn"
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 # Import main classes and functions
 from .preprocess import preprocessing

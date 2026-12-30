@@ -1,13 +1,28 @@
+#!/usr/bin/env python
+"""
+File: model.py
+Description:
+    Deep canonically correlated autoencoder (DCCAE) for
+    spatial multi-omics representation learning and integration.
+
+Copyright (C) 2026 XJTU-Yelab
+License: GNU GPLv3
+Version: 2.0.0
+Created on: 2026-03-25
+Last modified: 2026-12-25
+Author(s):
+    - Mingxuan Li (3123154029@stu.xjtu.edu.cn)
+"""
+
 from sklearn.exceptions import NotFittedError
 import torch
-import warnings
 import numpy as np
 import torch.nn as nn
 from torch.utils.data import BatchSampler, SequentialSampler, RandomSampler
 from abc import abstractmethod
 from sklearn.base import BaseEstimator
 import torch.optim as optim
-from tqdm import tqdm
+from tqdm.auto import tqdm
 
 class BaseEmbed(BaseEstimator):
     """
@@ -140,16 +155,6 @@ class Decoder(nn.Module):
         return output
 
 
-def _resolve_hidden_sizes(layer_sizes, architecture):
-    """Return the two hidden widths and latent width used by COC."""
-    latent_size = layer_sizes[-1]
-    if architecture == "legacy_fixed":
-        return 512, 256, latent_size
-    if len(layer_sizes) == 2:
-        return layer_sizes[0], layer_sizes[0], latent_size
-    return layer_sizes[0], layer_sizes[1], latent_size
-
-
 class EncoderDecoderNet(nn.Module):
     """
     Combines an encoder and a decoder for learning representations.
@@ -161,9 +166,13 @@ class EncoderDecoderNet(nn.Module):
     decoder : Decoder
         The decoder network.
     """
-    def __init__(self, input_size, layer_sizes, architecture="tutorial"):
+
+    def __init__(self, input_size, latent_size):
         super(EncoderDecoderNet, self).__init__()
-        hidden_size1, hidden_size2, latent_size = _resolve_hidden_sizes(layer_sizes, architecture)
+
+        hidden_size1 = 512
+        hidden_size2 = 256
+
         self.encoder = Encoder(input_size, hidden_size1, hidden_size2, latent_size)
         self.decoder = Decoder(latent_size, hidden_size1, hidden_size2, input_size)
 
@@ -351,19 +360,20 @@ class DeepPairedNetworks(nn.Module):
     reloss : float
     The reconstruction loss.
     """
-    def __init__(self, layer_sizes1, layer_sizes2, input_size1, input_size2,
-                 n_components, use_all_singular_values, architecture="tutorial",
+
+    def __init__(self, latent_size, input_size1, input_size2,
+                 n_components, use_all_singular_values,
                  device=torch.device('cpu')):
         super(DeepPairedNetworks, self).__init__()
-        self.model1_ = EncoderDecoderNet(input_size1, layer_sizes1, architecture).double()
-        self.model2_ = EncoderDecoderNet(input_size2, layer_sizes2, architecture).double()
+        self.model1_ = EncoderDecoderNet(input_size1, latent_size).double()
+        self.model2_ = EncoderDecoderNet(input_size2, latent_size).double()
         self.loss_ = cca_loss(n_components, use_all_singular_values, device).loss
         self.reloss = 0
 
     def forward(self, x1, x2):
-        out1, latent1, mid1 = self.model1_(x1)
-        out2, latent2, mid2 = self.model2_(x2)
-        ## 计算自重建损失
+        out1, latent1, _ = self.model1_(x1)
+        out2, latent2, _ = self.model2_(x2)
+
         reconstruction_loss_fn = nn.MSELoss()
         reconstruction_loss1 = reconstruction_loss_fn(out1, x1)
         reconstruction_loss2 = reconstruction_loss_fn(out2, x2)
@@ -391,6 +401,8 @@ class COC(BaseEmbed):
         The number of features in the second modality.
     n_components_ : int
         The number of components to retain.
+    latent_size_ : int
+        Shared encoder output width before linear CCA.
     use_all_singular_values : bool
         Whether to use all singular values or just the top n_components_.
     device_ : torch.device
@@ -405,8 +417,6 @@ class COC(BaseEmbed):
         The regularization parameter.
     print_train_log_info : bool
         Whether to print training log information.
-    tolerance : float
-        The tolerance for convergence.
     deep_model_ : DeepPairedNetworks
         The deep paired networks model.
     linear_cca_ : linear_cca
@@ -418,31 +428,28 @@ class COC(BaseEmbed):
     is_fit : bool
         Whether the model has been fit to data.
     """
+
     def __init__(
-            self, input_size1=None, input_size2=None, n_components=2,
-            layer_sizes1=None, layer_sizes2=None,
+            self, input_size1=None, input_size2=None, n_components=10,
+            latent_size=None,
             use_all_singular_values=False, device=None,
-            epoch_num=200, batch_size=800, learning_rate=1e-3, reg_par=1e-5,
-            tolerance=1e-5, print_train_log_info=True, random_state=2024,
-            architecture="tutorial"
+            epoch_num=60, batch_size=800, learning_rate=1e-3, reg_par=1e-5,
+            print_train_log_info=True, random_state=2024
     ):
 
         super().__init__()
 
-        if layer_sizes1 is None:
-            layer_sizes1 = [1000, n_components]
-        if layer_sizes2 is None:
-            layer_sizes2 = [1000, n_components]
+        if latent_size is None:
+            latent_size = n_components
 
         self._valid_inputs(input_size1, input_size2, n_components,
-                           layer_sizes1, layer_sizes2,
-                           use_all_singular_values, device,
-                           epoch_num, batch_size, learning_rate, reg_par,
-                           tolerance, print_train_log_info, architecture)
+                           latent_size,
+                           epoch_num, batch_size, learning_rate, reg_par)
 
         self.input_size1_ = input_size1
         self.input_size2_ = input_size2
         self.n_components_ = n_components
+        self.latent_size_ = latent_size
 
         self.use_all_singular_values = use_all_singular_values
         self.device_ = torch.device("cuda:0" if torch.cuda.is_available() else "cpu") if device is None else torch.device(device)
@@ -452,22 +459,18 @@ class COC(BaseEmbed):
 
         self.reg_par_ = reg_par
         self.print_train_log_info = print_train_log_info
-        self.tolerance = tolerance
         self.random_state_ = random_state
-        self.architecture_ = architecture
 
-        self.deep_model_ = DeepPairedNetworks(layer_sizes1, layer_sizes2,
+        self.deep_model_ = DeepPairedNetworks(latent_size,
                                               input_size1, input_size2,
                                               n_components,
                                               use_all_singular_values,
-                                              architecture=self.architecture_,
                                               device=self.device_)
         self.linear_cca_ = linear_cca()
 
         self.model_ = nn.DataParallel(self.deep_model_)
         self.model_ = self.model_.to(self.device_)
 
-        # self.loss_ = self.deep_model_.loss_
         self.loss_ = self.deep_model_.joint_loss
         self.optimizer_ = torch.optim.RMSprop(self.model_.parameters(),
                                               lr=self.learning_rate_,
@@ -497,10 +500,12 @@ class COC(BaseEmbed):
                              'expected {}'.format(Xs[1].shape[1],
                                                   self.input_size2_))
 
-        x1 = torch.DoubleTensor(Xs[0])
-        x2 = torch.DoubleTensor(Xs[1])
-        x1 = x1.to(self.device_)
-        x2 = x2.to(self.device_)
+        x1 = torch.as_tensor(
+            np.ascontiguousarray(Xs[0]), dtype=torch.float64, device=self.device_
+        )
+        x2 = torch.as_tensor(
+            np.ascontiguousarray(Xs[1]), dtype=torch.float64, device=self.device_
+        )
 
         data_size = x1.size(0)
         train_losses = []
@@ -510,9 +515,8 @@ class COC(BaseEmbed):
 
         # Define learning rate scheduler (Cosine Annealing)
         scheduler = optim.lr_scheduler.CosineAnnealingWarmRestarts(self.optimizer_, T_0=10, T_mult=2)
-        # scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(self.optimizer_, T_max=self.epoch_num)
         # Initialize the progress bar
-        pbar = tqdm(total=self.epoch_num, desc="Training Progress", disable=not self.print_train_log_info)
+        pbar = tqdm(total=self.epoch_num, desc="Training COC", disable=not self.print_train_log_info)
         sampler_kwargs = {}
         if self.random_state_ is not None:
             sampler_generator = torch.Generator()
@@ -547,18 +551,11 @@ class COC(BaseEmbed):
             scheduler.step()
 
             # Update progress bar
+            pbar.set_postfix(loss=f"{train_loss:.4f}", refresh=False)
             pbar.update(1)
 
         # Close the progress bar
         pbar.close()
-        if self.print_train_log_info:
-            print("model training finished!")
-        # Check if converged before max iterations
-        if epoch == self.epoch_num:
-            message = 'Loss did not converge before {} epochs. Consider' \
-                      ' increasing epoch_num to train for' \
-                      ' longer.'.format(self.epoch_num)
-            warnings.warn(message, Warning)
 
         # train_linear_cca
         losses, outputs = self._get_outputs(x1, x2)
@@ -570,8 +567,8 @@ class COC(BaseEmbed):
     def transform(self, Xs, return_loss=False):
         if not self.is_fit:
             raise NotFittedError("Must call fit function before transform")
-        x1 = torch.DoubleTensor(Xs[0])
-        x2 = torch.DoubleTensor(Xs[1])
+        x1 = torch.as_tensor(np.ascontiguousarray(Xs[0]), dtype=torch.float64)
+        x2 = torch.as_tensor(np.ascontiguousarray(Xs[1]), dtype=torch.float64)
 
         with torch.no_grad():
             losses, outputs = self._get_outputs(x1, x2)
@@ -579,6 +576,37 @@ class COC(BaseEmbed):
             if return_loss:
                 return outputs, np.mean(losses)
             return outputs
+
+    @classmethod
+    def integrate(cls, X1, X2, **kwargs):
+        """
+        Learn correlated representations from two modalities.
+
+        Parameters
+        ----------
+        X1 : np.ndarray
+            Feature matrix of the first modality.
+        X2 : np.ndarray
+            Feature matrix of the second modality.
+        **kwargs
+            Additional parameters for the COC model.
+
+        Returns
+        -------
+        Z1 : np.ndarray
+            Learned representation of the first modality.
+        Z2 : np.ndarray
+            Learned representation of the second modality.
+        """
+        model = cls(
+            input_size1=X1.shape[1],
+            input_size2=X2.shape[1],
+            **kwargs
+        )
+
+        Z1, Z2 = model.fit_transform([X1, X2])
+
+        return Z1, Z2
 
     def _train_linear_cca(self, x1, x2):
         self.linear_cca_.fit(x1, x2, self.n_components_)
@@ -609,13 +637,8 @@ class COC(BaseEmbed):
         return losses, outputs
 
     def _valid_inputs(self, input_size1, input_size2, n_components,
-                      layer_sizes1, layer_sizes2,
-                      use_all_singular_values, device,
-                      epoch_num, batch_size, learning_rate, reg_par,
-                      tolerance, print_train_log_info, architecture
-                      ):
-        if architecture not in {"tutorial", "legacy_fixed"}:
-            raise ValueError("architecture must be either 'tutorial' or 'legacy_fixed'")
+                      latent_size, epoch_num, batch_size,
+                      learning_rate, reg_par):
 
         # Check input_size parameters
         if (not isinstance(input_size1, int)) or \
@@ -628,40 +651,21 @@ class COC(BaseEmbed):
         if not isinstance(n_components, int) or n_components < 1:
             raise ValueError('n_components must be positive integer')
 
-        # Check n_components vs last layer size
-        if not (n_components <= layer_sizes1[-1]) and not \
-                (n_components <= layer_sizes2[-1]):
-            raise ValueError('n_components must be no greater than final'
-                             ' layer size. Desired {} components but {}'
-                             ' and {} dimensional final layers'
-                             ''.format(n_components, layer_sizes1[-1],
-                                       layer_sizes2[-1]))
+        # Check latent_size
+        if type(latent_size) is not int or latent_size < 1:
+            raise ValueError("latent_size must be a positive integer")
 
-        # Check layer_sizes
-        if (isinstance(layer_sizes1, list)) or \
-                (isinstance(layer_sizes2, list)):
-            for elem in layer_sizes1:
-                if not isinstance(elem, int) or elem < 1:
-                    raise ValueError('All layer sizes must be positive'
-                                     ' integers')
-            for elem in layer_sizes2:
-                if not isinstance(elem, int) or elem < 1:
-                    raise ValueError('All layer sizes must be positive'
-                                     ' integers')
-        else:
-            raise ValueError('layer_sizes1 and layer_sizes2 must be of type'
-                             ' list')
-        if layer_sizes1[-1] != layer_sizes2[-1]:
-            raise ValueError('Output size of deep networks must match. Make'
-                             ' sure layer_sizes1[-1] == layer_sizes2[-1]')
+        # Check n_components
+        if n_components > latent_size:
+            raise ValueError("n_components must not exceed latent_size")
 
         # Check epoch_num
         if not isinstance(epoch_num, int) or epoch_num < 1:
-            raise ValueError('epoch_num must be positive integer')
+            raise ValueError('epoch_num must be a positive integer')
 
         # Check batch_size
         if not isinstance(batch_size, int) or batch_size < 1:
-            raise ValueError('epoch_num must be positive integer')
+            raise ValueError('batch_size must be a positive integer')
 
         # Check learning_rate
         if learning_rate <= 0:
@@ -670,7 +674,3 @@ class COC(BaseEmbed):
         # Check reg_par
         if reg_par <= 0:
             raise ValueError('reg_par must be positive')
-
-        # Check tolerance
-        if tolerance <= 0:
-            raise ValueError('tolerance must be positive')

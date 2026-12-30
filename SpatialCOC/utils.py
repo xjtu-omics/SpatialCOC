@@ -6,9 +6,9 @@ Description:
 
 Copyright (C) 2026 XJTU-Yelab
 License: GNU GPLv3
-Version: 1.0.0
+Version: 2.0.0
 Created on: 2026-03-25
-Last modified: 2026-03-25
+Last modified: 2026-12-28
 Author(s):
     - Mingxuan Li (3123154029@stu.xjtu.edu.cn)
 """
@@ -18,6 +18,7 @@ Author(s):
 Loading Packages
 ================
 """
+import os
 import numpy as np
 from sklearn.metrics import silhouette_score, davies_bouldin_score, calinski_harabasz_score
 from scipy.sparse import issparse
@@ -27,15 +28,13 @@ import pandas as pd
 from scipy.spatial.distance import pdist, squareform
 import random
 import torch
-from sklearn.cluster import KMeans
-from sklearn.mixture import GaussianMixture
 
 """
 =================
 Clustering Method
 =================
 """
-def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='X_pca', random_seed=2024):
+def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='SpatialCOC', random_seed=2024, init_subset=None):
     """
     Performs clustering using mclust_R, which requires setting up the R environment.
 
@@ -50,52 +49,62 @@ def mclust_R(adata, num_cluster, modelNames='EEE', used_obsm='X_pca', random_see
     modelNames : str, optional (default='EEE')
         The model names for mclust clustering.
 
-    used_obsm : str, optional (default='X_pca')
+    used_obsm : str, optional (default='SpatialCOC')
         The observation slot to use for clustering.
 
     random_seed : int, optional (default=2024)
         The random seed for reproducibility.
+
+    init_subset : int, optional (default=None)
+        Number of observations randomly sampled for initialization.
 
     Returns
     -------
     adata : object
         The data object with clustering results added.
     """
-    np.random.seed(random_seed)
-    force_sklearn = os.environ.get("SPATIALCOC_FORCE_SKLEARN_CLUSTERING") == "1"
-    try:
-        if force_sklearn:
-            raise RuntimeError("SPATIALCOC_FORCE_SKLEARN_CLUSTERING=1")
-        import rpy2.robjects as robjects
-        import rpy2.robjects.numpy2ri
+    # Configure the R DLL search path on Windows
+    if os.name == "nt":
+        from rpy2.situation import get_r_home
 
-        robjects.r.library("mclust")
-        rpy2.robjects.numpy2ri.activate()
-        r_random_seed = robjects.r['set.seed']
-        r_random_seed(random_seed)
-        rmclust = robjects.r['Mclust']
+        r_home = get_r_home()
+        if r_home:
+            r_bin = os.path.join(r_home, "bin", "x64")
+            if r_bin not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = r_bin + os.pathsep + os.environ.get("PATH", "")
 
-        res = rmclust(rpy2.robjects.numpy2ri.numpy2rpy(adata.obsm[used_obsm]), num_cluster, modelNames)
-        mclust_res = np.array(res[-2])
-    except Exception as exc:
-        print(f"mclust_R fallback to sklearn GaussianMixture because R mclust is unavailable: {exc}")
-        X = np.asarray(adata.obsm[used_obsm])
-        try:
-            mclust_res = GaussianMixture(
-                n_components=num_cluster,
-                covariance_type="full",
-                random_state=random_seed,
-            ).fit_predict(X) + 1
-        except Exception:
-            mclust_res = KMeans(
-                n_clusters=num_cluster,
-                random_state=random_seed,
-                n_init=20,
-            ).fit_predict(X) + 1
+    import rpy2.robjects as ro
 
-    adata.obs['clusters_mclust'] = mclust_res
-    adata.obs['clusters_mclust'] = adata.obs['clusters_mclust'].astype('int')
-    adata.obs['clusters_mclust'] = adata.obs['clusters_mclust'].astype('category')
+    X = np.asarray(adata.obsm[used_obsm], dtype=float)
+
+    ro.r.library('mclust')
+    ro.r['set.seed'](random_seed)
+
+    matrix = ro.r['matrix'](
+        ro.FloatVector(X.ravel(order='F')),
+        nrow=X.shape[0]
+    )
+
+    matrix.colnames = ro.StrVector(
+        [f"V{i + 1}" for i in range(X.shape[1])]
+    )
+
+    init = ro.NULL
+
+    if init_subset is not None:
+        idx = ro.r['sample.int'](X.shape[0], init_subset)
+        init = ro.ListVector({'subset': idx})
+
+    result = ro.r['Mclust'](
+        matrix,
+        G=num_cluster,
+        modelNames=modelNames,
+        initialization=init,
+        verbose=False
+    )
+
+    labels = np.asarray(result.rx2('classification'), dtype=int)
+    adata.obs['clusters_mclust'] = pd.Categorical(labels)
 
     return adata
 

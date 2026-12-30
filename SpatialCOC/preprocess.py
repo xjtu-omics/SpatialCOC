@@ -6,9 +6,9 @@ Description:
 
 Copyright (C) 2026 XJTU-Yelab
 License: GNU GPLv3
-Version: 1.0.0
+Version: 2.0.0
 Created on: 2026-03-25
-Last modified: 2026-03-25
+Last modified: 2026-12-28
 Author(s):
     - Mingxuan Li (3123154029@stu.xjtu.edu.cn)
 """
@@ -188,9 +188,8 @@ def preprocessing(adata_modal_1, adata_modal_2, data_type):
 
         adata_modal_2 = adata_modal_2[adata_modal_1.obs_names].copy()
         adata_modal_2 = clr_normalize_each_cell(adata_modal_2)
-        sc.pp.scale(adata_modal_2)
 
-    if data_type == 'Spatial-epigenome-transcriptome':
+    elif data_type == 'Spatial-epigenome-transcriptome':
         sc.pp.filter_genes(adata_modal_1, min_cells=10)
         sc.pp.filter_cells(adata_modal_1, min_genes=200)
 
