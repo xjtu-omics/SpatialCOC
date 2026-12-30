@@ -16,7 +16,7 @@ with open("requirements.txt", "r", encoding="utf-8") as fh:
 
 setup(
     name="SpatialCOC",
-    version="1.0.0",
+    version="2.0.0",
     author="Mingxuan Li",
     author_email="3123154029@stu.xjtu.edu.cn",
     description="SpatialCOC package for spatial omics data integration and analysis",

@@ -1,13 +1,13 @@
 # SpatialCOC: an integrative framework for spatial continuous mapping and cross-omics correction in spatial multi-omics data
 
-![Static Badge](https://img.shields.io/badge/Lisence-GPL3.0-blue)
+![Static Badge](https://img.shields.io/badge/license-GPL3.0-blue)
 ![Static Badge](https://img.shields.io/badge/3.11-green?logo=python&label=Python&labelColor=yellow)
 
 > This repository contains the essential materials for reproducing the results of **SpatialCOC**.
 
 ## 💡Description
 
-SpatialCOC is a integrative framework for spatial multi-omics data. SpatialCOC treats different omics modalities as continuous functions defined by their shared spatial coordinates, enabling it to uncover nonlinear correlations among these modalities.
+SpatialCOC is a Python package for integrating two omics modalities collected at the same spatial locations. It learns a joint representation of each spot that you can use to identify and visualize spatial domains.
 
 ![SpatialCOC_Framework](./Figures/SpatialCOC_Framework.png)
 
@@ -15,14 +15,18 @@ SpatialCOC is a integrative framework for spatial multi-omics data. SpatialCOC t
 
 Please follow the steps below to use SpatialCOC and reproduce the results presented in our paper:
 
-1. **Set up the environment and download the data**
-   Follow `./Installation.ipynb` and `./Tutorials/Data_Preparation.ipynb` to configure the environment and prepare the data.
-2. **Run the tutorials**
-   Execute the tutorials in `./Tutorials/Tutorial_[1-5].ipynb` sequentially.
-3. **Reproduce the results**
-   Follow the instructions in the `./Results` subfolder to reproduce the results reported in the paper.
+1. **Installation**  
+   Follow `./Installation.ipynb` to configure the SpatialCOC environment.
+2. **Data preparation**  
+   Download and prepare the datasets following `./Tutorials/0_Data_Preparation.ipynb`.
+3. **Getting started**  
+   See `./Tutorials/0_Getting_Started.ipynb` for the basic workflow and key parameters of SpatialCOC.
+4. **Run the tutorials**  
+   Explore the `./Tutorials/` to integrate simulated and real-world spatial multi-omics datasets.
+5. **Reproduce the published results**  
+   Follow the `./Results/README.md` to reproduce the analyses and figures presented in our paper.
 
-We provide detailed Toturials as well as Documentation at [SpatialCOC's toturials and documentation](https://spatialcoc-tutorials.readthedocs.io/en/latest/).
+We provide detailed Tutorials as well as Documentation at [SpatialCOC's tutorials and documentation](https://spatialcoc-tutorials.readthedocs.io/en/latest/).
 
 ---
 
