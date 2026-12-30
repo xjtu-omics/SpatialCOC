@@ -33,7 +33,7 @@ All results from benchmark methods and SpatialCOC are provided. The `.h5ad` file
 
 ## 🖼️Reproduction Folder
 
-The `Reproduction/` directory contains executable scripts for reproducing all figures from the SpatialCOC publication.
+The `Reproduction/` directory contains executable scripts for reproducing main figures from the SpatialCOC publication.
 
 ## 🚀Benchmarking
 
